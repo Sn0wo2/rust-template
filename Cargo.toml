@@ -6,6 +6,9 @@ license = "Apache-2.0"
 repository = "https://github.com/Sn0wo2/rust-template"
 publish = false
 
+[profile.release]
+debug = "line-tables-only"
+
 [lints.rust]
 unsafe_code = "forbid"
 future_incompatible = { level = "warn", priority = -1 }

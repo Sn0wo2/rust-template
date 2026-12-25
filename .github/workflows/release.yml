@@ -83,10 +83,10 @@ jobs:
         run: |
           metadata=$(cargo metadata --no-deps --format-version 1)
           jq -r --arg version "$VERSION" --argjson verify "$VERIFY_VERSION" '
-            [.packages[] | {version, bin: any(.targets[].kind[]; . == "bin"), crate: (.publish == null or any(.publish[]; . == "crates-io"))}]
+            [.packages[] | {version, features, bin: any(.targets[].kind[]; . == "bin"), crate: (.publish == null or any(.publish[]; . == "crates-io"))}]
             | if $verify and any(.[]; (.bin or .crate) and .version != $version)
               then error("Expected released packages to have version \($version)")
-              else "has_binaries=\(any(.[]; .bin))", "has_publishable_crates=\(any(.[]; .crate))"
+              else "has_features=\(any(.[]; .features | length > 0))", "has_binaries=\(any(.[]; .bin))", "has_publishable_crates=\(any(.[]; .crate))"
               end
           ' <<< "$metadata" >> "$GITHUB_OUTPUT"
 
@@ -102,11 +102,13 @@ jobs:
         run: |
           cargo fmt-check
           cargo lint
-          cargo check-ws
-          cargo check-no-default
           cargo test-ws
-          cargo test-all-features
-          cargo test-no-default
+          if [[ '${{ steps.metadata.outputs.has_features }}' == true ]]; then
+            cargo check-ws
+            cargo check-no-default
+            cargo test-all-features
+            cargo test-no-default
+          fi
           cargo doc-all
 
       - uses: EmbarkStudios/cargo-deny-action@v2
@@ -123,7 +125,7 @@ jobs:
     name: Build macOS archives
     needs: prepare
     if: needs.prepare.outputs.has_binaries == 'true'
-    runs-on: macos-latest
+    runs-on: macos-26-intel
     permissions:
       contents: read
     steps:

@@ -43,6 +43,7 @@ jobs:
         run: |
           metadata=$(cargo metadata --no-deps --format-version 1)
           jq -r '
+            "has_features=\(any(.packages[]; .features | length > 0))",
             "has_binaries=\(any(.packages[].targets[].kind[]; . == "bin"))",
             "has_library=\(any(.packages[].targets[].kind[]; . == "lib"))"
           ' <<< "$metadata" >> "$GITHUB_OUTPUT"
@@ -65,14 +66,22 @@ jobs:
       - run: |
           cargo fmt-check
           cargo lint
-          cargo check-ws
-          cargo check-no-default
           cargo test-ws
-          cargo test-all-features
-          cargo test-no-default
+          if [[ '${{ steps.metadata.outputs.has_features }}' == true ]]; then
+            cargo check-ws
+            cargo check-no-default
+            cargo test-all-features
+            cargo test-no-default
+          fi
           cargo doc-all
 
       - uses: EmbarkStudios/cargo-deny-action@v2
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit
+
+      - run: cargo audit
 
   build:
     name: Build ${{ matrix.platform }}
@@ -95,7 +104,7 @@ jobs:
               dist/*.tar.gz
               dist/*.zip
           - platform: macos
-            os: macos-latest
+            os: macos-26-intel
             artifacts: dist/*_darwin_*.tar.gz
     steps:
       - uses: actions/checkout@v7
@@ -108,26 +117,6 @@ jobs:
           platform: ${{ matrix.platform }}
           args: --snapshot --skip=chocolatey,scoop,winget
           artifacts: ${{ matrix.artifacts }}
-
-  audit:
-    name: Audit dependencies
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-
-      - uses: dtolnay/rust-toolchain@v1
-        with:
-          toolchain: stable
-
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-audit
-
-      - run: cargo audit
 
   geiger:
     name: Unsafe code report

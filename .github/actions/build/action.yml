@@ -31,7 +31,7 @@ runs:
 
     - if: inputs.platform == 'linux-windows'
       name: Install mingw-w64
-      run: sudo apt-get update && sudo apt-get install -y mingw-w64
+      run: command -v x86_64-w64-mingw32-gcc || (sudo apt-get update && sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64-posix)
       shell: bash
 
     - if: inputs.platform == 'linux-windows'
@@ -51,5 +51,5 @@ runs:
         name: ${{ github.event.repository.name }}-${{ inputs.platform }}-builds
         path: ${{ inputs.artifacts }}
         compression-level: 0
-        retention-days: 7
+        retention-days: ${{ inputs.platform == 'macos' && github.workflow == 'Release' && 1 || 3 }}
         if-no-files-found: error
