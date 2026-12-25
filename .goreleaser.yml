@@ -5,30 +5,11 @@ builds:
   - &darwin-build
     id: darwin-arm64
     builder: rust
+    command: build
     binary: rust-template
-    tool: ./scripts/cargo-or-zigbuild.js
     skip: '{{ ne (envOrDefault "BUILD_PLATFORM" "linux-windows") "macos" }}'
     targets: [aarch64-apple-darwin]
     flags: [--release, --package=rust-template, --bin=rust-template]
-
-  - &linux-build
-    <<: *darwin-build
-    id: linux-arm
-    tool: ./scripts/cargo-or-zigbuild.js
-    skip: '{{ ne (envOrDefault "BUILD_PLATFORM" "linux-windows") "linux-windows" }}'
-    targets: [aarch64-unknown-linux-gnu, armv7-unknown-linux-gnueabihf]
-
-  - &linux-amd64-build
-    <<: *linux-build
-    id: linux-windows-amd64-v2
-    targets: [x86_64-unknown-linux-gnu, x86_64-pc-windows-gnu]
-    env:
-      - 'RUSTFLAGS={{ index .Env "RUSTFLAGS" }} -C target-cpu=x86-64-v2'
-
-  - <<: *linux-amd64-build
-    id: linux-windows-amd64-v3
-    env:
-      - 'RUSTFLAGS={{ index .Env "RUSTFLAGS" }} -C target-cpu=x86-64-v3'
 
   - &darwin-amd64-build
     <<: *darwin-build
@@ -42,10 +23,42 @@ builds:
     env:
       - 'RUSTFLAGS={{ index .Env "RUSTFLAGS" }} -C target-cpu=x86-64-v3'
 
+  - &linux-build
+    <<: *darwin-build
+    id: linux-arm
+    command: zigbuild
+    skip: '{{ ne (envOrDefault "BUILD_PLATFORM" "linux-windows") "linux-windows" }}'
+    targets: [aarch64-unknown-linux-gnu, armv7-unknown-linux-gnueabihf]
+
+  - &linux-amd64-build
+    <<: *linux-build
+    id: linux-amd64-v2
+    targets: [x86_64-unknown-linux-gnu]
+    env:
+      - 'RUSTFLAGS={{ index .Env "RUSTFLAGS" }} -C target-cpu=x86-64-v2'
+
+  - <<: *linux-amd64-build
+    id: linux-amd64-v3
+    env:
+      - 'RUSTFLAGS={{ index .Env "RUSTFLAGS" }} -C target-cpu=x86-64-v3'
+
+  - &windows-amd64-build
+    <<: *linux-build
+    id: windows-amd64-v2
+    command: build
+    targets: [x86_64-pc-windows-gnu]
+    env:
+      - 'RUSTFLAGS={{ index .Env "RUSTFLAGS" }} -C target-cpu=x86-64-v2'
+
+  - <<: *windows-amd64-build
+    id: windows-amd64-v3
+    env:
+      - 'RUSTFLAGS={{ index .Env "RUSTFLAGS" }} -C target-cpu=x86-64-v3'
+
 archives:
   - &amd64-archive
     id: amd64-v2
-    ids: [linux-windows-amd64-v2, darwin-amd64-v2]
+    ids: [linux-amd64-v2, windows-amd64-v2, darwin-amd64-v2]
     name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}_v2"
     format_overrides:
       - goos: windows
@@ -54,7 +67,7 @@ archives:
 
   - <<: *amd64-archive
     id: amd64-v3
-    ids: [linux-windows-amd64-v3, darwin-amd64-v3]
+    ids: [linux-amd64-v3, windows-amd64-v3, darwin-amd64-v3]
     name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}_v3"
 
   - id: arm
@@ -62,11 +75,63 @@ archives:
     name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ if eq .Arch \"arm\" }}armv{{ .Arm }}{{ else }}{{ .Arch }}{{ end }}"
     files: ["LICENS[E]", "README.m[d]"]
 
+scoops:
+  - ids: [amd64-v2]
+    description: A Rust project template
+    homepage: https://github.com/Sn0wo2/rust-template
+    license: Apache-2.0
+    commit_author:
+      name: github-actions[bot]
+      email: 41898282+github-actions[bot]@users.noreply.github.com
+    skip_upload: '{{ if index .Env "SCOOP_TOKEN" }}auto{{ else }}true{{ end }}'
+    repository:
+      owner: Sn0wo2
+      name: situla
+      token: '{{ .Env.SCOOP_TOKEN }}'
+    directory: bucket
+
+winget:
+  - ids: [amd64-v2]
+    publisher: Sn0wo2
+    short_description: A Rust project template
+    homepage: https://github.com/Sn0wo2/rust-template
+    publisher_url: https://github.com/Sn0wo2
+    publisher_support_url: https://github.com/Sn0wo2/rust-template/issues
+    license: Apache-2.0
+    license_url: https://github.com/Sn0wo2/rust-template/blob/main/LICENSE
+    skip_upload: '{{ if index .Env "WINGET_TOKEN" }}auto{{ else }}true{{ end }}'
+    repository:
+      owner: Sn0wo2
+      name: winget-pkgs
+      token: '{{ .Env.WINGET_TOKEN }}'
+      pull_request:
+        enabled: true
+        base:
+          owner: microsoft
+          name: winget-pkgs
+          branch: master
+
+chocolateys:
+  - ids: [amd64-v2]
+    project_url: https://github.com/Sn0wo2/rust-template
+    project_source_url: https://github.com/Sn0wo2/rust-template
+    package_source_url: https://github.com/Sn0wo2/rust-template/blob/main/.goreleaser.yml
+    bug_tracker_url: https://github.com/Sn0wo2/rust-template/issues
+    license_url: https://github.com/Sn0wo2/rust-template/blob/main/LICENSE
+    owners: Sn0wo2
+    authors: Sn0wo2
+    summary: A Rust project template
+    description: A Rust project template.
+    tags: rust cli
+    release_notes: https://github.com/Sn0wo2/rust-template/releases/tag/{{ .Tag }}
+    api_key: '{{ if not .Prerelease }}{{ index .Env "CHOCOLATEY_API_KEY" }}{{ end }}'
+
 snapshot:
   version_template: "{{ .Version }}-next"
 
 checksum:
-  disable: true
+  extra_files:
+    - glob: target/darwin/*.tar.gz
 
 changelog:
   use: github
@@ -98,13 +163,12 @@ changelog:
       order: 999
 
 release:
+  extra_files:
+    - glob: dist/*.nupkg
+    - glob: target/darwin/*.tar.gz
   prerelease: auto
   replace_existing_artifacts: true
   header: |
     {{ if .Prerelease }}
     > ⚠️ **WARNING: This is a pre-release version and is not recommended for production use.**
     {{ end }}
-  extra_files:
-    - glob: dist/*.tar.gz
-    - glob: dist/*.zip
-    - glob: dist/checksums.txt

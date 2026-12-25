@@ -1,0 +1,5 @@
+name: rust-template
+
+services:
+  app:
+    image: ghcr.io/sn0wo2/rust-template:${TAG:-latest}

@@ -2,7 +2,7 @@ name: Release
 
 on:
   push:
-    tags: ["v*"]
+    tags: ["v*.*"]
   workflow_dispatch:
     inputs:
       version:
@@ -11,6 +11,9 @@ on:
         type: string
       snapshot:
         description: Build a snapshot without bumping, tagging, or publishing
+        type: boolean
+      chocolatey_only:
+        description: Push the existing release's Chocolatey package
         type: boolean
 
 permissions: {}
@@ -24,58 +27,28 @@ env:
 
 jobs:
   prepare:
+    if: ${{ !inputs.chocolatey_only }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
       checks: read
     outputs:
       skip: ${{ steps.release.outputs.skip }}
-      version: ${{ steps.version.outputs.version }}
-      prerelease: ${{ steps.version.outputs.prerelease }}
-      sha: ${{ steps.commit.outputs.sha || steps.metadata.outputs.sha }}
+      version: ${{ steps.release.outputs.version }}
+      sha: ${{ steps.tag.outputs.sha || steps.release.outputs.sha }}
       has_binaries: ${{ steps.metadata.outputs.has_binaries }}
       has_publishable_crates: ${{ steps.metadata.outputs.has_publishable_crates }}
     steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ (github.event_name == 'push' || inputs.snapshot) && github.ref || github.event.repository.default_branch }}
-          fetch-depth: 0
-          persist-credentials: false
-
-      - name: Normalize version
-        id: version
-        env:
-          RELEASE_VERSION: ${{ inputs.version || github.ref_name }}
-        run: |
-          version=${RELEASE_VERSION#v}
-          if [[ $version != [0-9]* || $(npm exec --yes --package=semver@7 -- semver "$version") != "${version%%+*}" ]]; then
-            echo "Invalid semantic version: $RELEASE_VERSION" >&2
-            exit 1
-          fi
-          echo "VERSION=$version" >> "$GITHUB_ENV"
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          [[ ${version%%+*} != *-* ]] || echo "prerelease=true" >> "$GITHUB_OUTPUT"
-
-      - name: Check for an already published release
+      - uses: Sn0wo2/actions/release-prepare@v1
         id: release
-        if: ${{ !inputs.snapshot }}
-        run: node scripts/check-release.js "$RELEASE_TAG"
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: v${{ steps.version.outputs.version }}
+        with:
+          version: ${{ inputs.version || github.ref_name }}
+          snapshot: ${{ inputs.snapshot }}
 
-      - name: Resume an existing release tag
-        id: tag
-        if: github.event_name == 'workflow_dispatch' && !inputs.snapshot && steps.release.outputs.skip != 'true'
-        run: |
-          if git show-ref --verify --quiet "refs/tags/v$VERSION"; then
-            git checkout --detach "v$VERSION"
-            echo "retry=true" >> "$GITHUB_OUTPUT"
-          fi
-
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@v1
         if: steps.release.outputs.skip != 'true'
         with:
+          toolchain: stable
           components: clippy,rustfmt
 
       - uses: Swatinem/rust-cache@v2
@@ -86,13 +59,15 @@ jobs:
           save-if: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
 
       - uses: taiki-e/install-action@v2
-        if: ${{ !inputs.snapshot && steps.release.outputs.skip != 'true' }}
+        if: &bump ${{ !inputs.snapshot && steps.release.outputs.skip != 'true' }}
         with:
           tool: cargo-edit
 
       - name: Sync workspace version
         id: sync
-        if: ${{ !inputs.snapshot && steps.release.outputs.skip != 'true' }}
+        if: *bump
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
         run: |
           cargo set-version --workspace "$VERSION"
           if ! git diff --quiet -- '*Cargo.toml' Cargo.lock; then
@@ -102,23 +77,28 @@ jobs:
       - name: Collect release metadata
         id: metadata
         if: steps.release.outputs.skip != 'true'
-        run: node scripts/collect-release-metadata.js
         env:
+          VERSION: ${{ steps.release.outputs.version }}
           VERIFY_VERSION: ${{ !inputs.snapshot }}
-          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          metadata=$(cargo metadata --no-deps --format-version 1)
+          jq -r --arg version "$VERSION" --argjson verify "$VERIFY_VERSION" '
+            [.packages[] | {version, bin: any(.targets[].kind[]; . == "bin"), crate: (.publish == null or any(.publish[]; . == "crates-io"))}]
+            | if $verify and any(.[]; (.bin or .crate) and .version != $version)
+              then error("Expected released packages to have version \($version)")
+              else "has_binaries=\(any(.[]; .bin))", "has_publishable_crates=\(any(.[]; .crate))"
+              end
+          ' <<< "$metadata" >> "$GITHUB_OUTPUT"
 
-      - name: Reuse CI checks for this commit
-        if: github.event_name == 'push' && steps.release.outputs.skip != 'true' && steps.sync.outputs.changed != 'true'
+      - uses: Sn0wo2/actions/reuse-ci@v1
+        id: ci
+        if: >-
+          github.event_name == 'push' && steps.release.outputs.skip != 'true' &&
+          steps.sync.outputs.changed != 'true'
         timeout-minutes: 15
-        uses: lewagon/wait-on-check-action@v1.9.1
-        with:
-          ref: ${{ steps.metadata.outputs.sha }}
-          check-name: Checks
-          repo-token: ${{ github.token }}
-          allowed-conclusions: success
 
       - name: Check the release candidate
-        if: steps.release.outputs.skip != 'true' && (github.event_name == 'workflow_dispatch' || steps.sync.outputs.changed == 'true')
+        if: &check steps.release.outputs.skip != 'true' && steps.ci.outputs.reused != 'true'
         run: |
           cargo fmt-check
           cargo lint
@@ -130,60 +110,25 @@ jobs:
           cargo doc-all
 
       - uses: EmbarkStudios/cargo-deny-action@v2
-        if: steps.release.outputs.skip != 'true' && (github.event_name == 'workflow_dispatch' || steps.sync.outputs.changed == 'true')
+        if: *check
 
-      - name: Commit and publish the checked version
-        id: commit
-        if: ${{ !inputs.snapshot && steps.release.outputs.skip != 'true' }}
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add -u -- '*Cargo.toml' Cargo.lock
-          if git diff --cached --quiet && git show-ref --verify --quiet "refs/tags/v$VERSION"; then
-            echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          git diff --cached --quiet || git commit -m "chore(release): bump version to $VERSION"
-          release_sha=$(git rev-parse HEAD)
-          if git show-ref --verify --quiet "refs/tags/v$VERSION"; then
-            git fetch origin "$DEFAULT_BRANCH"
-            git checkout --detach FETCH_HEAD
-            git cherry-pick "$release_sha"
-            release_sha=$(git rev-parse HEAD)
-            git -c credential.helper='!gh auth git-credential' push origin "HEAD:refs/heads/$DEFAULT_BRANCH"
-          else
-            git tag "v$VERSION"
-            git -c credential.helper='!gh auth git-credential' push --atomic origin "HEAD:refs/heads/$DEFAULT_BRANCH" "refs/tags/v$VERSION"
-          fi
-          echo "sha=$release_sha" >> "$GITHUB_OUTPUT"
+      - uses: Sn0wo2/actions/release-tag@v1
+        id: tag
+        if: *bump
+        with:
+          version: ${{ steps.release.outputs.version }}
+          paths: "*Cargo.toml Cargo.lock"
 
   build:
-    name: Build ${{ matrix.platform }}
+    name: Build macOS archives
     needs: prepare
-    if: >-
-      !cancelled() && needs.prepare.result == 'success' && needs.prepare.outputs.has_binaries == 'true'
-    runs-on: ${{ matrix.os }}
+    if: needs.prepare.outputs.has_binaries == 'true'
+    runs-on: macos-latest
     permissions:
       contents: read
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - platform: linux-windows
-            os: ubuntu-latest
-            targets: x86_64-unknown-linux-gnu,x86_64-pc-windows-gnu,aarch64-unknown-linux-gnu,armv7-unknown-linux-gnueabihf
-            artifacts: |
-              dist/*.tar.gz
-              dist/*.zip
-          - platform: macos
-            os: macos-latest
-            targets: x86_64-apple-darwin,aarch64-apple-darwin
-            artifacts: dist/*_darwin_*.tar.gz
     steps:
-      - uses: actions/checkout@v7
+      - &checkout
+        uses: actions/checkout@v7
         with:
           ref: ${{ needs.prepare.outputs.sha }}
           fetch-depth: 0
@@ -191,14 +136,85 @@ jobs:
 
       - uses: ./.github/actions/build
         with:
+          platform: macos
           version: ${{ needs.prepare.outputs.version }}
-          snapshot: ${{ inputs.snapshot == true && 'true' || 'false' }}
-          platform: ${{ matrix.platform }}
-          targets: ${{ matrix.targets }}
-          artifacts: ${{ matrix.artifacts }}
+          args: --skip=chocolatey,scoop,winget ${{ inputs.snapshot && '--snapshot' || '--skip=publish,validate' }}
+          artifacts: dist/*_darwin_*.tar.gz
 
-  publish:
+  crates:
     needs: [prepare, build]
+    if: >-
+      !cancelled() && !inputs.snapshot && needs.prepare.outputs.has_publishable_crates == 'true' &&
+      !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - *checkout
+
+      - uses: dtolnay/rust-toolchain@v1
+        with:
+          toolchain: stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: check
+          cache-workspace-crates: true
+          save-if: false
+
+      - uses: rust-lang/crates-io-auth-action@v1
+        id: auth
+        continue-on-error: true
+
+      - uses: katyo/publish-crates@v2
+        with:
+          registry-token: ${{ steps.auth.outputs.token || secrets.CARGO_REGISTRY_TOKEN }}
+          args: --allow-dirty
+
+  snapshot:
+    needs: [prepare, build]
+    if: >-
+      !cancelled() && inputs.snapshot && needs.prepare.result == 'success' &&
+      !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - *checkout
+
+      - &download_darwin
+        uses: actions/download-artifact@v8
+        if: &binaries needs.prepare.outputs.has_binaries == 'true'
+        with:
+          name: ${{ github.event.repository.name }}-macos-builds
+          path: target/darwin
+
+      - uses: Sn0wo2/actions/goreleaser-setup@v1
+        if: *binaries
+        with:
+          qemu-platforms: arm64
+
+      - uses: ./.github/actions/build
+        with:
+          platform: &platform ${{ needs.prepare.outputs.has_binaries == 'true' && 'linux-windows' || 'none' }}
+          version: ${{ needs.prepare.outputs.version }}
+          args: --snapshot ${{ needs.prepare.outputs.has_binaries != 'true' && '--skip=chocolatey,scoop,winget' || '' }}
+          artifacts: |
+            dist/*.tar.gz
+            dist/*.zip
+            dist/*.nupkg
+            dist/winget/manifests/**/*.yaml
+            dist/scoop/bucket/*.json
+            dist/*checksums.txt
+            dist/artifacts.json
+            dist/metadata.json
+
+      - uses: Sn0wo2/actions/podman@v1
+        if: *binaries
+
+  release:
+    needs: [prepare, build, crates]
     if: >-
       !cancelled() && !inputs.snapshot && needs.prepare.result == 'success' &&
       needs.prepare.outputs.skip != 'true' &&
@@ -206,103 +222,40 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
-    env:
-      VERSION: ${{ needs.prepare.outputs.version }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.prepare.outputs.sha }}
-          fetch-depth: 0
-          persist-credentials: false
-
-      - uses: dtolnay/rust-toolchain@stable
-        if: needs.prepare.outputs.has_publishable_crates == 'true'
-
-      - uses: Swatinem/rust-cache@v2
-        if: needs.prepare.outputs.has_publishable_crates == 'true'
-        with:
-          shared-key: check
-          cache-workspace-crates: true
-          save-if: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
-
-      - uses: katyo/publish-crates@v2
-        if: needs.prepare.outputs.has_publishable_crates == 'true'
-        with:
-          registry-token: ${{ secrets.CARGO_REGISTRY_TOKEN }}
-          args: --allow-dirty
-
-      - uses: actions/download-artifact@v8
-        if: needs.prepare.outputs.has_binaries == 'true'
-        with:
-          pattern: ${{ github.event.repository.name }}-*-builds
-          merge-multiple: true
-          path: dist
-
-      - name: Generate checksums
-        if: needs.prepare.outputs.has_binaries == 'true'
-        working-directory: dist
-        run: |
-          shopt -s nullglob
-          files=(*.tar.gz *.zip)
-          ((${#files[@]}))
-          sha256sum -- "${files[@]}" > checksums.txt
-
-      - name: Prepare publishing configuration
-        run: |
-          cp .goreleaser.yml "$RUNNER_TEMP/goreleaser-publish.yml"
-          printf '\ndist: %s\n' "$RUNNER_TEMP/goreleaser-publish" >> "$RUNNER_TEMP/goreleaser-publish.yml"
-
-      - uses: goreleaser/goreleaser-action@v7
-        with:
-          args: release --skip=before,archive,validate --config=${{ runner.temp }}/goreleaser-publish.yml
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          BUILD_PLATFORM: release
-
-  container:
-    needs: [prepare, build, publish]
-    if: ${{ !cancelled() && needs.publish.result == 'success' && needs.build.result == 'success' }}
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
       packages: write
     steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.prepare.outputs.sha }}
-          persist-credentials: false
+      - *checkout
 
-      - uses: actions/download-artifact@v8
-        with:
-          name: container-binaries
+      - *download_darwin
 
-      - uses: docker/setup-qemu-action@v4
+      - uses: Sn0wo2/actions/goreleaser-setup@v1
+        if: *binaries
         with:
-          platforms: arm64
+          login: true
+          qemu-platforms: arm64
 
-      - uses: docker/setup-buildx-action@v4
-
-      - uses: docker/login-action@v4
+      - uses: ./.github/actions/build
+        env:
+          SCOOP_TOKEN: ${{ secrets.SCOOP_TOKEN }}
+          WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
+          CHOCOLATEY_API_KEY: ${{ secrets.CHOCOLATEY_API_KEY }}
         with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+          platform: *platform
+          version: ${{ needs.prepare.outputs.version }}
+          args: --skip=validate ${{ needs.prepare.outputs.has_binaries != 'true' && '--skip=chocolatey,scoop,winget' || '' }}
 
-      - uses: docker/metadata-action@v6
-        id: metadata
+      - uses: Sn0wo2/actions/podman@v1
+        if: *binaries
         with:
-          images: ghcr.io/${{ github.repository }}
-          tags: |
-            type=raw,value=v${{ needs.prepare.outputs.version }}
-            type=raw,value=latest,enable=${{ needs.prepare.outputs.prerelease != 'true' }}
-            type=raw,value=beta-latest
-
-      - uses: docker/build-push-action@v7
-        with:
-          context: .
-          platforms: linux/amd64,linux/arm64
           push: true
-          tags: ${{ steps.metadata.outputs.tags }}
-          labels: ${{ steps.metadata.outputs.labels }}
-          cache-from: type=gha,scope=container
-          cache-to: type=gha,mode=max,scope=container,ignore-error=true
+
+  chocolatey:
+    if: ${{ inputs.chocolatey_only && !inputs.snapshot }}
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: Sn0wo2/actions/chocolatey-push@v1
+        with:
+          version: ${{ inputs.version }}
+          api-key: ${{ secrets.CHOCOLATEY_API_KEY }}

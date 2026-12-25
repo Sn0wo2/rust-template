@@ -17,18 +17,19 @@ jobs:
     name: Checks
     runs-on: ubuntu-latest
     permissions:
-      contents: write
-      pull-requests: write
+      contents: read
     outputs:
       has_binaries: ${{ steps.metadata.outputs.has_binaries }}
       has_library: ${{ steps.metadata.outputs.has_library }}
+      autofix: ${{ steps.patch.outputs.changed }}
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@v1
         with:
+          toolchain: stable
           components: clippy,rustfmt
 
       - uses: Swatinem/rust-cache@v2
@@ -39,23 +40,27 @@ jobs:
 
       - name: Collect workspace metadata
         id: metadata
-        run: node scripts/collect-ci-metadata.js
-
-      - name: Apply lint fixes
-        continue-on-error: true
         run: |
-          cargo fmt-all
-          cargo lint-fix
+          metadata=$(cargo metadata --no-deps --format-version 1)
+          jq -r '
+            "has_binaries=\(any(.packages[].targets[].kind[]; . == "bin"))",
+            "has_library=\(any(.packages[].targets[].kind[]; . == "lib"))"
+          ' <<< "$metadata" >> "$GITHUB_OUTPUT"
+
+      - name: Apply Clippy fixes
+        continue-on-error: true
+        run: cargo lint-fix
+
+      - name: Apply rustfmt fixes
+        continue-on-error: true
+        run: cargo fmt-all
 
       - name: Save lint fixes
+        uses: Sn0wo2/actions/lint-fixes@v1
         id: patch
         if: ${{ !cancelled() }}
-        run: |
-          if ! git diff --quiet -- '*.rs'; then
-            git diff --binary -- '*.rs' > "$RUNNER_TEMP/lint-fixes.patch"
-            echo "changed=true" >> "$GITHUB_OUTPUT"
-            git restore --worktree -- '*.rs'
-          fi
+        with:
+          paths: "*.rs Cargo.lock"
 
       - run: |
           cargo fmt-check
@@ -69,45 +74,6 @@ jobs:
 
       - uses: EmbarkStudios/cargo-deny-action@v2
 
-      - name: Checkout the branch for autofix
-        id: autofix_checkout
-        if: >-
-          !cancelled() && steps.patch.outputs.changed == 'true' &&
-          (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-        uses: actions/checkout@v7
-        with:
-          ref: ${{ github.head_ref || github.ref_name }}
-          persist-credentials: false
-
-      - name: Apply lint fixes
-        id: apply_fix
-        if: ${{ !cancelled() && steps.autofix_checkout.outcome == 'success' }}
-        run: git apply --include='*.rs' "$RUNNER_TEMP/lint-fixes.patch"
-
-      - name: Create autofix pull request
-        id: autofix_pr
-        continue-on-error: true
-        if: ${{ !cancelled() && steps.apply_fix.outcome == 'success' }}
-        uses: peter-evans/create-pull-request@v8
-        with:
-          token: ${{ secrets.GITHUB_TOKEN }}
-          commit-message: "chore(autofix): formatting and lint"
-          branch: auto-fix/rust-${{ github.event.pull_request.number || github.ref_name }}
-          delete-branch: true
-          title: "chore(autofix): formatting and lint"
-          body: "Automated rustfmt and Clippy fixes from CI"
-          labels: automated,rust
-          add-paths: "**/*.rs"
-
-      - name: Upload lint fixes if pull request creation fails
-        if: ${{ !cancelled() && steps.autofix_pr.outcome == 'failure' }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: lint-fixes
-          path: ${{ runner.temp }}/lint-fixes.patch
-          if-no-files-found: error
-          retention-days: 7
-
   build:
     name: Build ${{ matrix.platform }}
     needs: check
@@ -115,33 +81,32 @@ jobs:
     runs-on: ${{ matrix.os }}
     permissions:
       contents: read
+    env:
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: 0
+      CARGO_PROFILE_RELEASE_LTO: "off"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 256
     strategy:
       fail-fast: false
       matrix:
         include:
           - platform: linux-windows
             os: ubuntu-latest
-            targets: x86_64-unknown-linux-gnu,x86_64-pc-windows-gnu,aarch64-unknown-linux-gnu,armv7-unknown-linux-gnueabihf
             artifacts: |
               dist/*.tar.gz
               dist/*.zip
           - platform: macos
             os: macos-latest
-            targets: x86_64-apple-darwin,aarch64-apple-darwin
             artifacts: dist/*_darwin_*.tar.gz
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.ref }}
           fetch-depth: 0
           persist-credentials: false
 
       - uses: ./.github/actions/build
         with:
-          snapshot: 'true'
-          profile: debug
           platform: ${{ matrix.platform }}
-          targets: ${{ matrix.targets }}
+          args: --snapshot --skip=chocolatey,scoop,winget
           artifacts: ${{ matrix.artifacts }}
 
   audit:
@@ -154,7 +119,9 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@v1
+        with:
+          toolchain: stable
 
       - uses: taiki-e/install-action@v2
         with:
@@ -173,7 +140,9 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: dtolnay/rust-toolchain@nightly
+      - uses: dtolnay/rust-toolchain@v1
+        with:
+          toolchain: nightly
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -202,3 +171,22 @@ jobs:
           persist-credentials: false
 
       - uses: obi1kenobi/cargo-semver-checks-action@v2
+
+  autofix:
+    name: Autofix
+    needs: check
+    if: >-
+      !cancelled() && needs.check.outputs.autofix != '' &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Update autofix pull request
+        uses: Sn0wo2/actions/autofix@v1
+        with:
+          name: rust
+          body: Automated rustfmt and Clippy fixes from CI
+          changed: ${{ needs.check.outputs.autofix }}
+          token: ${{ secrets.AUTOFIX_TOKEN || github.token }}
