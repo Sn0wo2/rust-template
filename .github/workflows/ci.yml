@@ -101,11 +101,12 @@ jobs:
           - platform: linux-windows
             os: ubuntu-latest
             artifacts: |
-              dist/*.tar.gz
+              dist/*.tar.zst
               dist/*.zip
+              dist/*checksums.txt
           - platform: macos
             os: macos-26-intel
-            artifacts: dist/*_darwin_*.tar.gz
+            artifacts: dist/*_darwin_*.tar.zst
     steps:
       - uses: actions/checkout@v7
         with:

@@ -141,7 +141,7 @@ jobs:
           platform: macos
           version: ${{ needs.prepare.outputs.version }}
           args: --skip=chocolatey,scoop,winget ${{ inputs.snapshot && '--snapshot' || '--skip=publish,validate' }}
-          artifacts: dist/*_darwin_*.tar.gz
+          artifacts: dist/*_darwin_*.tar.zst
 
   crates:
     needs: [prepare, build]
@@ -203,7 +203,7 @@ jobs:
           version: ${{ needs.prepare.outputs.version }}
           args: --snapshot ${{ needs.prepare.outputs.has_binaries != 'true' && '--skip=chocolatey,scoop,winget' || '' }}
           artifacts: |
-            dist/*.tar.gz
+            dist/*.tar.zst
             dist/*.zip
             dist/*.nupkg
             dist/winget/manifests/**/*.yaml

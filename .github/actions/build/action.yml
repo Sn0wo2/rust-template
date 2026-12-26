@@ -45,6 +45,11 @@ runs:
         GORELEASER_CURRENT_TAG: ${{ inputs.version && format('v{0}', inputs.version) }}
         GITHUB_TOKEN: ${{ github.token }}
 
+    - uses: Sn0wo2/actions/zstd-zip@v1
+      if: inputs.platform == 'linux-windows'
+      with:
+        tag: ${{ inputs.artifacts == '' && format('v{0}', inputs.version) || '' }}
+
     - uses: actions/upload-artifact@v7
       if: inputs.artifacts != ''
       with:

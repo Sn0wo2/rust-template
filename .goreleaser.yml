@@ -58,6 +58,9 @@ builds:
 archives:
   - &amd64-archive
     id: amd64-v2
+    formats: [tar.zst]
+    zstd:
+      level: better
     ids: [linux-amd64-v2, windows-amd64-v2, darwin-amd64-v2]
     name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}_v2"
     format_overrides:
@@ -71,6 +74,9 @@ archives:
     name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}_v3"
 
   - id: arm
+    formats: [tar.zst]
+    zstd:
+      level: better
     ids: [linux-arm, darwin-arm64]
     name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ if eq .Arch \"arm\" }}armv{{ .Arm }}{{ else }}{{ .Arch }}{{ end }}"
     files: ["LICENS[E]", "README.m[d]"]
@@ -131,7 +137,7 @@ snapshot:
 
 checksum:
   extra_files:
-    - glob: target/darwin/*.tar.gz
+    - glob: target/darwin/*.tar.zst
 
 changelog:
   use: github
@@ -165,7 +171,7 @@ changelog:
 release:
   extra_files:
     - glob: dist/*.nupkg
-    - glob: target/darwin/*.tar.gz
+    - glob: target/darwin/*.tar.zst
   prerelease: auto
   replace_existing_artifacts: true
   header: |
