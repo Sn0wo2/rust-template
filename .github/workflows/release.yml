@@ -10,7 +10,7 @@ on:
         required: true
         type: string
       snapshot:
-        description: Build a snapshot without bumping, tagging, or publishing
+        description: Build a snapshot without tagging or publishing
         type: boolean
       chocolatey_only:
         description: Push the existing release's Chocolatey package
@@ -27,8 +27,9 @@ env:
 
 jobs:
   prepare:
+    name: Prepare
     if: ${{ !inputs.chocolatey_only }}
-    runs-on: ubuntu-latest
+    runs-on: &linux ${{ vars.LINUX_RUNNER || 'ubuntu-latest' }}
     permissions:
       contents: write
       actions: read
@@ -63,7 +64,7 @@ jobs:
         with:
           tool: cargo-edit
 
-      - name: Sync workspace version
+      - name: Sync release version
         if: *bump
         env:
           VERSION: ${{ steps.release.outputs.version }}
@@ -120,7 +121,7 @@ jobs:
     name: Build macOS archives
     needs: prepare
     if: needs.prepare.outputs.has_binaries == 'true'
-    runs-on: macos-26-intel
+    runs-on: *linux
     permissions:
       contents: read
     steps:
@@ -139,11 +140,12 @@ jobs:
           artifacts: dist/*_darwin_*.tar.zst
 
   crates:
+    name: crates.io
     needs: [prepare, build]
     if: >-
       !cancelled() && !inputs.snapshot && needs.prepare.outputs.has_publishable_crates == 'true' &&
       !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
-    runs-on: ubuntu-latest
+    runs-on: *linux
     permissions:
       contents: read
       id-token: write
@@ -170,11 +172,12 @@ jobs:
           args: --allow-dirty
 
   snapshot:
+    name: Snapshot
     needs: [prepare, build]
     if: >-
       !cancelled() && inputs.snapshot && needs.prepare.result == 'success' &&
       !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
-    runs-on: ubuntu-latest
+    runs-on: *linux
     permissions:
       contents: read
     steps:
@@ -203,12 +206,13 @@ jobs:
           extra-files: target/darwin/*.tar.zst
 
   release:
+    name: Release
     needs: [prepare, build, crates]
     if: >-
       !cancelled() && !inputs.snapshot && needs.prepare.result == 'success' &&
       needs.prepare.outputs.skip != 'true' &&
       !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
-    runs-on: ubuntu-latest
+    runs-on: *linux
     permissions:
       contents: write
       packages: write
@@ -236,8 +240,9 @@ jobs:
           chocolatey-api-key: ${{ secrets.CHOCOLATEY_API_KEY }}
 
   chocolatey:
+    name: Chocolatey
     if: ${{ inputs.chocolatey_only && !inputs.snapshot }}
-    runs-on: windows-latest
+    runs-on: *linux
     permissions:
       contents: read
     steps:

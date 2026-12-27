@@ -5,10 +5,11 @@ builds:
   - &darwin-build
     id: darwin-arm64
     builder: rust
-    command: build
+    command: zigbuild
     binary: rust-template
     skip: '{{ ne (envOrDefault "BUILD_PLATFORM" "linux-windows") "macos" }}'
     targets: [aarch64-apple-darwin]
+    env: [MACOSX_DEPLOYMENT_TARGET=11.0]
     flags: [--release, --package=rust-template, --bin=rust-template]
 
   - &darwin-amd64-build
@@ -16,17 +17,19 @@ builds:
     id: darwin-amd64-v2
     targets: [x86_64-apple-darwin]
     env:
+      - MACOSX_DEPLOYMENT_TARGET=10.12
       - 'RUSTFLAGS={{ index .Env "RUSTFLAGS" }} -C target-cpu=x86-64-v2'
 
   - <<: *darwin-amd64-build
     id: darwin-amd64-v3
     env:
+      - MACOSX_DEPLOYMENT_TARGET=10.12
       - 'RUSTFLAGS={{ index .Env "RUSTFLAGS" }} -C target-cpu=x86-64-v3'
 
   - &linux-build
     <<: *darwin-build
     id: linux-arm
-    command: zigbuild
+    env: []
     skip: '{{ ne (envOrDefault "BUILD_PLATFORM" "linux-windows") "linux-windows" }}'
     targets: [aarch64-unknown-linux-gnu, armv7-unknown-linux-gnueabihf]
 

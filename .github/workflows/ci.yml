@@ -15,7 +15,7 @@ concurrency:
 jobs:
   check:
     name: Checks
-    runs-on: ubuntu-latest
+    runs-on: &linux ${{ vars.LINUX_RUNNER || 'ubuntu-latest' }}
     permissions:
       contents: read
     outputs:
@@ -48,7 +48,7 @@ jobs:
             "has_library=\(any(.packages[].targets[].kind[]; . == "lib"))"
           ' <<< "$metadata" >> "$GITHUB_OUTPUT"
 
-      - name: Apply Clippy and rustfmt fixes
+      - name: Apply lint fixes
         id: lint
         continue-on-error: true
         run: |
@@ -81,7 +81,7 @@ jobs:
     name: Build ${{ matrix.platform }}
     needs: check
     if: needs.check.outputs.has_binaries == 'true'
-    runs-on: ${{ matrix.os }}
+    runs-on: *linux
     permissions:
       contents: read
     env:
@@ -93,13 +93,11 @@ jobs:
       matrix:
         include:
           - platform: linux-windows
-            os: ubuntu-latest
             artifacts: |
               dist/*.tar.zst
               dist/*.zip
               dist/*checksums.txt
           - platform: macos
-            os: macos-26-intel
             artifacts: dist/*_darwin_*.tar.zst
     steps:
       - uses: actions/checkout@v7
@@ -115,7 +113,7 @@ jobs:
 
   geiger:
     name: Unsafe code report
-    runs-on: ubuntu-latest
+    runs-on: *linux
     continue-on-error: true
     permissions:
       contents: read
@@ -143,7 +141,7 @@ jobs:
     name: Semantic versioning
     needs: check
     if: needs.check.outputs.has_library == 'true'
-    runs-on: ubuntu-latest
+    runs-on: *linux
     continue-on-error: true
     permissions:
       contents: read
@@ -161,7 +159,7 @@ jobs:
     if: >-
       !cancelled() && needs.check.outputs.autofix != '' &&
       (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-    runs-on: ubuntu-latest
+    runs-on: *linux
     permissions:
       contents: write
       pull-requests: write
