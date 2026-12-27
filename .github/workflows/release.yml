@@ -117,13 +117,14 @@ jobs:
           version: ${{ steps.release.outputs.version }}
           paths: "*Cargo.toml Cargo.lock"
 
-  build:
-    name: Build macOS archives
+  crates:
+    name: crates.io
     needs: prepare
-    if: needs.prepare.outputs.has_binaries == 'true'
+    if: ${{ !inputs.snapshot && needs.prepare.outputs.has_publishable_crates == 'true' }}
     runs-on: *linux
     permissions:
       contents: read
+      id-token: write
     steps:
       - &checkout
         uses: actions/checkout@v7
@@ -131,26 +132,6 @@ jobs:
           ref: ${{ needs.prepare.outputs.sha }}
           fetch-depth: 0
           persist-credentials: false
-
-      - uses: ./.github/actions/build
-        with:
-          platform: macos
-          version: ${{ needs.prepare.outputs.version }}
-          args: --skip=chocolatey,scoop,winget ${{ inputs.snapshot && '--snapshot' || '--skip=publish,validate' }}
-          artifacts: dist/*_darwin_*.tar.zst
-
-  crates:
-    name: crates.io
-    needs: [prepare, build]
-    if: >-
-      !cancelled() && !inputs.snapshot && needs.prepare.outputs.has_publishable_crates == 'true' &&
-      !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
-    runs-on: *linux
-    permissions:
-      contents: read
-      id-token: write
-    steps:
-      - *checkout
 
       - uses: dtolnay/rust-toolchain@v1
         with:
@@ -173,41 +154,32 @@ jobs:
 
   snapshot:
     name: Snapshot
-    needs: [prepare, build]
-    if: >-
-      !cancelled() && inputs.snapshot && needs.prepare.result == 'success' &&
-      !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
+    needs: prepare
+    if: inputs.snapshot
     runs-on: *linux
     permissions:
       contents: read
     steps:
       - *checkout
 
-      - &download_darwin
-        uses: actions/download-artifact@v8
-        if: &binaries needs.prepare.outputs.has_binaries == 'true'
+      - &build
+        uses: ./.github/actions/build
+        if: needs.prepare.outputs.has_binaries == 'true'
         with:
-          name: ${{ github.event.repository.name }}-macos-builds
-          path: target/darwin
-
-      - uses: ./.github/actions/build
-        if: *binaries
-        with:
-          platform: linux-windows
+          platform: all
 
       - uses: Sn0wo2/actions/release@v1
         env:
-          BUILD_PLATFORM: ${{ needs.prepare.outputs.has_binaries == 'true' && 'linux-windows' || 'none' }}
+          BUILD_PLATFORM: ${{ needs.prepare.outputs.has_binaries == 'true' && 'all' || 'none' }}
         with:
           version: ${{ needs.prepare.outputs.version }}
           qemu-platforms: arm64
           binaries: ${{ needs.prepare.outputs.has_binaries }}
           skip: ${{ needs.prepare.outputs.has_binaries != 'true' && 'chocolatey,scoop,winget' || '' }}
-          extra-files: target/darwin/*.tar.zst
 
   release:
     name: Release
-    needs: [prepare, build, crates]
+    needs: [prepare, crates]
     if: >-
       !cancelled() && !inputs.snapshot && needs.prepare.result == 'success' &&
       needs.prepare.outputs.skip != 'true' &&
@@ -219,16 +191,11 @@ jobs:
     steps:
       - *checkout
 
-      - *download_darwin
-
-      - uses: ./.github/actions/build
-        if: *binaries
-        with:
-          platform: linux-windows
+      - *build
 
       - uses: Sn0wo2/actions/release@v1
         env:
-          BUILD_PLATFORM: ${{ needs.prepare.outputs.has_binaries == 'true' && 'linux-windows' || 'none' }}
+          BUILD_PLATFORM: ${{ needs.prepare.outputs.has_binaries == 'true' && 'all' || 'none' }}
         with:
           version: ${{ needs.prepare.outputs.version }}
           publish: true

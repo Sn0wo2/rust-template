@@ -7,7 +7,7 @@ builds:
     builder: rust
     command: zigbuild
     binary: rust-template
-    skip: '{{ ne (envOrDefault "BUILD_PLATFORM" "linux-windows") "macos" }}'
+    skip: '{{ not (eq (envOrDefault "BUILD_PLATFORM" "linux-windows") "macos" "all") }}'
     targets: [aarch64-apple-darwin]
     env: [MACOSX_DEPLOYMENT_TARGET=11.0]
     flags: [--release, --package=rust-template, --bin=rust-template]
@@ -30,7 +30,7 @@ builds:
     <<: *darwin-build
     id: linux-arm
     env: []
-    skip: '{{ ne (envOrDefault "BUILD_PLATFORM" "linux-windows") "linux-windows" }}'
+    skip: '{{ not (eq (envOrDefault "BUILD_PLATFORM" "linux-windows") "linux-windows" "all") }}'
     targets: [aarch64-unknown-linux-gnu, armv7-unknown-linux-gnueabihf]
 
   - &linux-amd64-build
@@ -137,10 +137,6 @@ chocolateys:
 snapshot:
   version_template: "{{ .Version }}-next"
 
-checksum:
-  extra_files:
-    - glob: target/darwin/*.tar.zst
-
 changelog:
   use: github
   groups:
@@ -173,7 +169,6 @@ changelog:
 release:
   extra_files:
     - glob: dist/*.nupkg
-    - glob: target/darwin/*.tar.zst
   prerelease: auto
   replace_existing_artifacts: true
   header: |
