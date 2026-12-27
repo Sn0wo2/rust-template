@@ -6,9 +6,8 @@ inputs:
     required: true
   args:
     description: Extra GoReleaser release arguments
-    required: true
   version:
-    description: Release version, if this is not a snapshot build
+    description: Version used when building release archives
   artifacts:
     description: Archive paths to upload
 runs:
@@ -38,6 +37,7 @@ runs:
       uses: mlugg/setup-zig@v2
 
     - uses: goreleaser/goreleaser-action@v7
+      if: inputs.args != ''
       with:
         args: release --clean ${{ inputs.args }}
       env:
@@ -46,9 +46,7 @@ runs:
         GITHUB_TOKEN: ${{ github.token }}
 
     - uses: Sn0wo2/actions/zstd-zip@v1
-      if: inputs.platform == 'linux-windows'
-      with:
-        tag: ${{ inputs.artifacts == '' && format('v{0}', inputs.version) || '' }}
+      if: inputs.platform == 'linux-windows' && inputs.args != ''
 
     - uses: actions/upload-artifact@v7
       if: inputs.artifacts != ''

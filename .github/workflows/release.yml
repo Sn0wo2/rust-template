@@ -31,7 +31,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
-      checks: read
+      actions: read
     outputs:
       skip: ${{ steps.release.outputs.skip }}
       version: ${{ steps.release.outputs.version }}
@@ -64,15 +64,11 @@ jobs:
           tool: cargo-edit
 
       - name: Sync workspace version
-        id: sync
         if: *bump
         env:
           VERSION: ${{ steps.release.outputs.version }}
         run: |
           cargo set-version --workspace "$VERSION"
-          if ! git diff --quiet -- '*Cargo.toml' Cargo.lock; then
-            echo "changed=true" >> "$GITHUB_OUTPUT"
-          fi
 
       - name: Collect release metadata
         id: metadata
@@ -92,10 +88,9 @@ jobs:
 
       - uses: Sn0wo2/actions/reuse-ci@v1
         id: ci
-        if: >-
-          github.event_name == 'push' && steps.release.outputs.skip != 'true' &&
-          steps.sync.outputs.changed != 'true'
-        timeout-minutes: 15
+        if: steps.release.outputs.skip != 'true'
+        with:
+          workflow: ci.yml
 
       - name: Check the release candidate
         if: &check steps.release.outputs.skip != 'true' && steps.ci.outputs.reused != 'true'
@@ -192,28 +187,20 @@ jobs:
           name: ${{ github.event.repository.name }}-macos-builds
           path: target/darwin
 
-      - uses: Sn0wo2/actions/goreleaser-setup@v1
-        if: *binaries
-        with:
-          qemu-platforms: arm64
-
       - uses: ./.github/actions/build
-        with:
-          platform: &platform ${{ needs.prepare.outputs.has_binaries == 'true' && 'linux-windows' || 'none' }}
-          version: ${{ needs.prepare.outputs.version }}
-          args: --snapshot ${{ needs.prepare.outputs.has_binaries != 'true' && '--skip=chocolatey,scoop,winget' || '' }}
-          artifacts: |
-            dist/*.tar.zst
-            dist/*.zip
-            dist/*.nupkg
-            dist/winget/manifests/**/*.yaml
-            dist/scoop/bucket/*.json
-            dist/*checksums.txt
-            dist/artifacts.json
-            dist/metadata.json
-
-      - uses: Sn0wo2/actions/podman@v1
         if: *binaries
+        with:
+          platform: linux-windows
+
+      - uses: Sn0wo2/actions/release@v1
+        env:
+          BUILD_PLATFORM: ${{ needs.prepare.outputs.has_binaries == 'true' && 'linux-windows' || 'none' }}
+        with:
+          version: ${{ needs.prepare.outputs.version }}
+          qemu-platforms: arm64
+          binaries: ${{ needs.prepare.outputs.has_binaries }}
+          skip: ${{ needs.prepare.outputs.has_binaries != 'true' && 'chocolatey,scoop,winget' || '' }}
+          extra-files: target/darwin/*.tar.zst
 
   release:
     needs: [prepare, build, crates]
@@ -230,26 +217,23 @@ jobs:
 
       - *download_darwin
 
-      - uses: Sn0wo2/actions/goreleaser-setup@v1
-        if: *binaries
-        with:
-          login: true
-          qemu-platforms: arm64
-
       - uses: ./.github/actions/build
-        env:
-          SCOOP_TOKEN: ${{ secrets.SCOOP_TOKEN }}
-          WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
-          CHOCOLATEY_API_KEY: ${{ secrets.CHOCOLATEY_API_KEY }}
-        with:
-          platform: *platform
-          version: ${{ needs.prepare.outputs.version }}
-          args: --skip=validate ${{ needs.prepare.outputs.has_binaries != 'true' && '--skip=chocolatey,scoop,winget' || '' }}
-
-      - uses: Sn0wo2/actions/podman@v1
         if: *binaries
         with:
-          push: true
+          platform: linux-windows
+
+      - uses: Sn0wo2/actions/release@v1
+        env:
+          BUILD_PLATFORM: ${{ needs.prepare.outputs.has_binaries == 'true' && 'linux-windows' || 'none' }}
+        with:
+          version: ${{ needs.prepare.outputs.version }}
+          publish: true
+          qemu-platforms: arm64
+          binaries: ${{ needs.prepare.outputs.has_binaries }}
+          skip: ${{ needs.prepare.outputs.has_binaries == 'true' && 'validate' || 'validate,chocolatey,scoop,winget' }}
+          scoop-token: ${{ secrets.SCOOP_TOKEN }}
+          winget-token: ${{ secrets.WINGET_TOKEN }}
+          chocolatey-api-key: ${{ secrets.CHOCOLATEY_API_KEY }}
 
   chocolatey:
     if: ${{ inputs.chocolatey_only && !inputs.snapshot }}

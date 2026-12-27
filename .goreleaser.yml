@@ -59,7 +59,7 @@ archives:
   - &amd64-archive
     id: amd64-v2
     formats: [tar.zst]
-    zstd:
+    zstd: &zstd
       level: better
     ids: [linux-amd64-v2, windows-amd64-v2, darwin-amd64-v2]
     name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}_v2"
@@ -75,16 +75,15 @@ archives:
 
   - id: arm
     formats: [tar.zst]
-    zstd:
-      level: better
+    zstd: *zstd
     ids: [linux-arm, darwin-arm64]
     name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ if eq .Arch \"arm\" }}armv{{ .Arm }}{{ else }}{{ .Arch }}{{ end }}"
     files: ["LICENS[E]", "README.m[d]"]
 
 scoops:
   - ids: [amd64-v2]
-    description: A Rust project template
-    homepage: https://github.com/Sn0wo2/rust-template
+    description: &description A Rust project template
+    homepage: &homepage https://github.com/Sn0wo2/rust-template
     license: Apache-2.0
     commit_author:
       name: github-actions[bot]
@@ -99,12 +98,12 @@ scoops:
 winget:
   - ids: [amd64-v2]
     publisher: Sn0wo2
-    short_description: A Rust project template
-    homepage: https://github.com/Sn0wo2/rust-template
+    short_description: *description
+    homepage: *homepage
     publisher_url: https://github.com/Sn0wo2
-    publisher_support_url: https://github.com/Sn0wo2/rust-template/issues
+    publisher_support_url: &issues https://github.com/Sn0wo2/rust-template/issues
     license: Apache-2.0
-    license_url: https://github.com/Sn0wo2/rust-template/blob/main/LICENSE
+    license_url: &license_url https://github.com/Sn0wo2/rust-template/blob/main/LICENSE
     skip_upload: '{{ if index .Env "WINGET_TOKEN" }}auto{{ else }}true{{ end }}'
     repository:
       owner: Sn0wo2
@@ -119,14 +118,14 @@ winget:
 
 chocolateys:
   - ids: [amd64-v2]
-    project_url: https://github.com/Sn0wo2/rust-template
-    project_source_url: https://github.com/Sn0wo2/rust-template
+    project_url: *homepage
+    project_source_url: *homepage
     package_source_url: https://github.com/Sn0wo2/rust-template/blob/main/.goreleaser.yml
-    bug_tracker_url: https://github.com/Sn0wo2/rust-template/issues
-    license_url: https://github.com/Sn0wo2/rust-template/blob/main/LICENSE
+    bug_tracker_url: *issues
+    license_url: *license_url
     owners: Sn0wo2
     authors: Sn0wo2
-    summary: A Rust project template
+    summary: *description
     description: A Rust project template.
     tags: rust cli
     release_notes: https://github.com/Sn0wo2/rust-template/releases/tag/{{ .Tag }}
