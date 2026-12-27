@@ -21,7 +21,7 @@ jobs:
     outputs:
       has_binaries: ${{ steps.metadata.outputs.has_binaries }}
       has_library: ${{ steps.metadata.outputs.has_library }}
-      autofix: ${{ steps.patch.outputs.changed }}
+      autofix: ${{ steps.patch.outputs.autofix }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -48,23 +48,23 @@ jobs:
             "has_library=\(any(.packages[].targets[].kind[]; . == "lib"))"
           ' <<< "$metadata" >> "$GITHUB_OUTPUT"
 
-      - name: Apply Clippy fixes
+      - name: Apply Clippy and rustfmt fixes
+        id: lint
         continue-on-error: true
-        run: cargo lint-fix
-
-      - name: Apply rustfmt fixes
-        continue-on-error: true
-        run: cargo fmt-all
+        run: |
+          cargo lint-fix
+          cargo fmt-all
 
       - name: Save lint fixes
         uses: Sn0wo2/actions/lint-fixes@v1
         id: patch
         if: ${{ !cancelled() }}
         with:
+          name: &tool rust
           paths: "*.rs Cargo.lock"
+          outcome: ${{ steps.lint.outcome }}
 
       - run: |
-          cargo fmt-check
           cargo lint
           cargo test-ws
           if [[ '${{ steps.metadata.outputs.has_features }}' == true ]]; then
@@ -76,12 +76,6 @@ jobs:
           cargo doc-all
 
       - uses: EmbarkStudios/cargo-deny-action@v2
-
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-audit
-
-      - run: cargo audit
 
   build:
     name: Build ${{ matrix.platform }}
@@ -143,7 +137,6 @@ jobs:
           tool: cargo-geiger
 
       - name: Scan unsafe code
-        continue-on-error: true
         run: cargo +nightly geiger --all-features --output-format GitHubMarkdown >> "$GITHUB_STEP_SUMMARY"
 
   semver:
@@ -176,7 +169,7 @@ jobs:
       - name: Update autofix pull request
         uses: Sn0wo2/actions/autofix@v1
         with:
-          name: rust
+          name: *tool
           body: Automated rustfmt and Clippy fixes from CI
           changed: ${{ needs.check.outputs.autofix }}
           token: ${{ secrets.AUTOFIX_TOKEN || github.token }}
